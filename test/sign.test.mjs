@@ -73,25 +73,31 @@ test('signedPathFrom 保留 /superCowork/sapi 前缀与查询串', () => {
   expect(signedPathFrom(TELEAI_BASE_URL + '/chat/completions?a=1')).toBe(TELEAI_SIGNED_PATH + '?a=1')
 })
 
-test('模型目录：5 个模型，输出上限与看到的一致', () => {
+test('模型目录：9 个模型，输出上限与看到的一致', () => {
   expect(MODELS.map((m) => m.id)).toEqual([
     'chat-pro', 'chat-flagship', 'chat-flash', 'chat-lite', 'chat-nano',
+    'deepseek-v4.1-flash-1214-53zmyk', 'kimi-k3.1-pro-a', 'qwen4-max', 'xing4.1-preview',
   ])
   const byId = Object.fromEntries(MODELS.map((m) => [m.id, m]))
   expect(byId['chat-pro'].maxTokens).toBe(65_536)
   expect(byId['chat-lite'].maxTokens).toBe(16_384)
   expect(byId['chat-nano'].maxTokens).toBe(16_384)
-  // 只有实测支持视觉的两个模型声明 image
+  expect(byId['deepseek-v4.1-flash-1214-53zmyk'].contextWindow).toBe(1_000_000)
+  expect(byId['xing4.1-preview'].maxTokens).toBe(128_000)
+  // chat-* 的两个实测视觉模型 + 目录声明视觉的三个 frontier 模型
   const visionIds = MODELS.filter((m) => m.vision).map((m) => m.id)
-  expect(visionIds).toEqual(['chat-pro', 'chat-flash'])
+  expect(visionIds).toEqual([
+    'chat-pro', 'chat-flash',
+    'deepseek-v4.1-flash-1214-53zmyk', 'kimi-k3.1-pro-a', 'qwen4-max',
+  ])
 })
 
 test('buildModels 产出 magpie 认的形状，rate 保留厂商写法', () => {
   const models = buildModels()
-  expect(Object.keys(models)).toHaveLength(5)
+  expect(Object.keys(models)).toHaveLength(9)
   const pro = models['chat-pro']
-  expect(pro.name).toBe('智能 · x0.6')
-  expect(pro.rate).toBe('x0.6')
+  expect(pro.name).toBe('智能 · x0.3')
+  expect(pro.rate).toBe('x0.3')
   expect(pro.limit.output).toBe(65_536)
   expect(pro.modalities.input).toEqual(['text', 'image'])
   expect(pro.interleaved).toEqual({ field: 'reasoning_content' })

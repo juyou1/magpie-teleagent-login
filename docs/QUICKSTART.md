@@ -16,22 +16,22 @@ TeleAgent（天翼 AI 星辰）的模型。
 ## 1. 装插件
 
 ```bash
-magpie plugin add github:goodtome/magpie-teleagent-login
+magpie plugin add github:silverwolf-lv9999/magpie-teleagent-login
 ```
 
 Windows 下 magpie 不在 PATH 里时，用完整路径（注意路径里有空格要加引号）：
 
 ```powershell
-& "C:\你的路径\magpie.exe" plugin add github:goodtome/magpie-teleagent-login
+& "C:\你的路径\magpie.exe" plugin add github:silverwolf-lv9999/magpie-teleagent-login
 ```
 
 成功的标志：
 
 ```
-✓ added github:goodtome/magpie-teleagent-login
-github:goodtome/magpie-teleagent-login (magpie-teleagent-login 0.2.1)  on
+✓ added github:silverwolf-lv9999/magpie-teleagent-login
+github:silverwolf-lv9999/magpie-teleagent-login (magpie-teleagent-login 0.3.0)  on
   tools  magpie-teleagent-login_points
-  teleagent (TeleAgent, 5 models)  not signed in · magpie plugin login teleagent
+  teleagent (TeleAgent, 9 models)  not signed in · magpie plugin login teleagent
 ```
 
 `not signed in` 是正常的，下一步登录。
@@ -93,10 +93,14 @@ magpie quota                           # 看积分余额（不消耗额度）
 | 模型 | 上下文 | 视觉 | 积分倍率 | 什么时候用 |
 |---|---|---|---|---|
 | `teleagent/chat-nano` | 100K | – | ×0.1 | 日常问答、改代码，最省 |
-| `teleagent/chat-flash` | 400K | ✓ | ×0.2 | 要传截图/图片，性价比高 |
+| `teleagent/chat-flash` | 400K | ✓ | ×0.1 | 要传截图/图片，性价比高 |
 | `teleagent/chat-lite` | 100K | – | ×0.5 | 中等难度任务 |
-| `teleagent/chat-pro` | 400K | ✓ | ×0.6 | 长文档 + 图片 |
+| `teleagent/chat-pro` | 400K | ✓ | ×0.3 | 长文档 + 图片 |
 | `teleagent/chat-flagship` | 400K | – | ×1.0 | 最难的推理/写作 |
+| `teleagent/deepseek-v4.1-flash-1214-53zmyk` | 1M | ✓ | ×0.4 | DeepSeek V4.1 Flash，综合性价比最高 |
+| `teleagent/kimi-k3.1-pro-a` | 1M | ✓ | ×2.3 | Kimi K3.1 Pro，复杂任务 |
+| `teleagent/qwen4-max` | 1M | ✓ | ×1.7 | Qwen4-Max |
+| `teleagent/xing4.1-preview` | 1.024M | – | 免费 | 限时免费，长程任务 |
 
 免费版每天送的积分足够个人日常用，`magpie quota` 随时能看。
 
@@ -108,7 +112,7 @@ magpie quota                           # 看积分余额（不消耗额度）
 magpie plugin update    # 拉取插件更新
 magpie quota            # 查余额
 magpie plugin login teleagent   # 凭据失效时重新登录
-magpie plugin rm github:goodtome/magpie-teleagent-login   # 卸载
+magpie plugin rm github:silverwolf-lv9999/magpie-teleagent-login   # 卸载
 ```
 
 ---
@@ -126,7 +130,7 @@ magpie plugin login teleagent
 缺网关 apiKey。找分享者要这个常量，填一次：
 
 ```bash
-magpie plugin options github:goodtome/magpie-teleagent-login '{"apiKey":"粘贴到这里"}'
+magpie plugin options github:silverwolf-lv9999/magpie-teleagent-login '{"apiKey":"粘贴到这里"}'
 ```
 
 **积分显示不出来，但聊天正常**

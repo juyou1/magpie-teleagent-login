@@ -1,6 +1,6 @@
 # TeleAgent 免客户端登录 — 协议笔记
 
-本插件复用 [opencode-teleagent-auth](https://github.com/anbulang/opencode-teleagent-auth)（MIT, anbulang）
+本插件（独立维护版，fork 自 [goodtome/magpie-teleagent-login](https://github.com/goodtome/magpie-teleagent-login)）复用 [opencode-teleagent-auth](https://github.com/anbulang/opencode-teleagent-auth)（MIT, anbulang）
 逆向出的上游协议，但把「凭据来源」从**读桌面端磁盘**换成**插件自己完成登录闭环**。
 
 ---
@@ -15,7 +15,7 @@
 | 网关 apiKey | 运行时从桌面端 `app.asar` 读常量 | 桌面端不在了 → 用户显式配置 / 环境变量 |
 | 平台 | macOS、Windows | macOS、Windows、Linux |
 
-不变：签名算法、5 个模型目录、guard 限速、思考档位削档、portal 积分。
+不变：签名算法、模型目录（本分支扩到 9 个，见第七、八节）、guard 限速、思考档位削档、portal 积分。
 
 ---
 
@@ -169,7 +169,7 @@ Body: 空
 
 上游风控对自动化探测非常敏感，命中后返回 `40109 current user is banned`。实测会触发的行为模式：
 
-- 5 个模型 × 图片 data URL 逐个试
+- 目录内模型 × 图片 data URL 逐个试
 - 50–600KB 填充体测请求上限
 - 10 / 100 / 265 个合成工具名
 - 每次启动发一次真实请求自检
@@ -212,17 +212,25 @@ Body: 空
 
 ## 七、模型目录
 
-来自桌面端 `provider.NewApi.models`（客户端真正在用的那份）：
+`chat-*` 五个来自桌面端 `provider.NewApi.models`（客户端真正在用的那份）及早期实测；后 4 个见第八节的动态目录：
 
 | modelID | 名称 | context | output | 图片 | 倍率 |
 |---|---|---|---|---|---|
-| `chat-pro` | 智能 | 400000 | 65536 | ✅ 实测 | x0.6 |
+| `chat-pro` | 智能 | 400000 | 65536 | ✅ 实测 | x0.3 |
 | `chat-flagship` | 旗舰 | 400000 | 65536 | ❌ 1210 | x1.0 |
-| `chat-flash` | 极速 | 400000 | 65536 | ✅ 实测 | x0.2 |
+| `chat-flash` | 极速 | 400000 | 65536 | ✅ 实测 | x0.1 |
 | `chat-lite` | 轻量 | 100000 | **16384** | ❌ 200 但答非所问 | x0.5 |
 | `chat-nano` | 轻速 | 100000 | **16384** | ❌ not a multimodal model | x0.1 |
 
-图片能力是实测结论（同一张「蓝色三角形 + 文字 42」逐个试），不是上游目录的声明。
+前 5 个 `chat-*` 的图片能力是实测结论（同一张「蓝色三角形 + 文字 42」逐个试），不是上游目录的声明。
+后 4 个「尝鲜」模型来自上游动态目录（第八节），元数据按目录字段填写：
+
+| modelID | 名称 | context | output | 图片（目录声明） | 倍率 |
+|---|---|---|---|---|---|
+| `deepseek-v4.1-flash-1214-53zmyk` | DeepSeek V4.1 Flash 1214 | 1000000 | 65536 | ✅ | x0.4 |
+| `kimi-k3.1-pro-a` | Kimi K3.1 Pro | 1000000 | 65536 | ✅ | x2.3 |
+| `qwen4-max` | Qwen4-Max | 1000000 | 65536 | ✅ | x1.7 |
+| `xing4.1-preview` | Xing4.1-Preview | 1024000 | 128000 | ❌ | 免费 |
 
 **未知 model id 会静默回落**：请求目录外任意字符串，上游不报错而是返回另一个厂商模型的回答。
 所以插件在本地对目录外 id 直接 404，不把这种请求放到上游。
@@ -238,3 +246,81 @@ Body: 空
 - `off`/`none`/`disabled` 及 `thinking` / `enable_thinking` 之类 → 删掉整个字段
 
 只碰思考键，其余字段一字节不动；没有思考字段时原样返回同一字符串（不做 parse→stringify 往返）。
+
+---
+
+## 八、动态模型目录（model-options）
+
+插件里 `lib/models.mjs` 的 `MODELS` 只是上游目录的一个快照。手机端 / 网页端「选择模型」里的清单来自：
+
+```text
+GET https://agent.teleai.com.cn/superCowork/sapi/api/v1/model-options?language=zh-CN
+```
+
+鉴权同样用网关 apiKey + 两步 HMAC 签名（第一节），但有一组**和聊天接口不同的安全头**（实测可用的一组）：
+
+| 头 | 值 |
+|---|---|
+| `X-Token` | JWT（同聊天） |
+| `X-Timestamp` | 秒级时间戳 —— 注意**不是** `X-Superagent-Timestamp` |
+| `X-Nonce` | UUID —— 注意**不是** `X-Superagent-Nonce` |
+| `X-SuperAgent-Device-Id` | deviceId —— 注意**大写 A**（`X-Superagent-Device-Id` 不行） |
+| `X-Superagent-Install-Id` | installId |
+| `X-Superagent-Sign-Version` | `v1` |
+| `X-Superagent-Signature` | 两步 HMAC（method=GET，pathname 含 query，body 为空串） |
+| `X-OS-Type` | `android` |
+| `X-Channel-Id` | `official` |
+| `X-Runtime-Env` | `web` |
+| `X-Client-Platform` | `web` |
+| `X-App-Version` | `3.0.1` |
+| `X-Route-Target` | `ops-gateway` |
+| `Authorization` | `Bearer <网关 apiKey>` |
+
+三个易踩的坑（本地实测）：
+
+1. 头名不对 → `401 {"code":40101,"message":"missing super agent security headers"}`。
+   `X-Timestamp` / `X-Nonce` 必须用独立头名，写成 `X-Superagent-Timestamp` / `-Nonce` 不行；
+   设备头必须带大写 A。
+2. 少了语言查询参数 → `400 {"code":40000,"message":"language must be zh-CN or en-US"}`。
+3. 签名用的 pathname 要**带查询串**（`/superCowork/sapi/api/v1/model-options?language=zh-CN`）。
+
+响应（节选，2026-12-24）：
+
+```json
+{
+  "code": 0,
+  "data": {
+    "language": "zh-CN",
+    "version": "a141eff125578414f7295a80d80f84f42c2bee5bcf478bb06effd5593f2f37d4",
+    "models": [
+      {
+        "model": "chat-pro", "display_name": "智能", "category": "preset",
+        "is_default": true, "points_multiplier": "0.3",
+        "context_limit": null,
+        "capabilities": { "input": { "text": true, "image": false }, "attachment": true }
+      },
+      {
+        "model": "deepseek-v4.1-flash-1214-53zmyk",
+        "display_name": "DeepSeek V4.1 Flash 1214", "category": "frontier",
+        "points_multiplier": "0.4",
+        "context_limit": { "context": 1000000, "output": 65536 },
+        "capabilities": { "input": { "text": true, "image": true }, "attachment": true }
+      }
+    ]
+  }
+}
+```
+
+要点：
+
+- `models[].model` 是**精确的 model id**；名字乱写上游不会报错，而是回落到另一个模型。
+- `points_multiplier` 是积分倍率（字符串）；空串表示免费（`xing4.1-preview`）。
+- `context_limit` 可能是 `null`（此时沿用插件里的默认值）；`capabilities.input.image` 是目录声明。
+- `version` 是目录版本哈希，变了通常意味着上游加/改了模型。
+- 该快照里共 7 个模型：3 个 `preset`（`chat-pro` / `chat-flagship` / `chat-flash`）+ 4 个 `frontier`
+  （`xing4.1-preview`、`qwen4-max`、`kimi-k3.1-pro-a`、`deepseek-v4.1-flash-1214-53zmyk`）；
+  `chat-lite` / `chat-nano` 不在目录里但旧模型仍可用。
+
+> 另：门户 access token 路线（`POST /cowork/auth/token-refresh` 拿到的 `accessToken`）
+> 不能直接用来拉这份目录（会 `401 40112 missing access token` / `4001 当前令牌是否存在`）；
+> 按上表的签名头走即可。

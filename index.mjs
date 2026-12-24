@@ -12,7 +12,7 @@
  * 换到 JWT + 设备指纹后存进插件自己的凭据库（lib/credential.mjs），每次请求现读现签。
  *
  * 做的事：
- *   1. config 钩子声明供应商 teleagent 与 5 个模型；
+ *   1. config 钩子声明供应商 teleagent 与 9 个模型；
  *   2. auth.methods 提供两条免客户端登录路径；
  *   3. auth.loader 为每个账号造一个 fetch：现读凭据、现签 ts/nonce、过 guard；
  *   4. auth.usage 报积分余额与套餐（magpie quota）；

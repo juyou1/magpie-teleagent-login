@@ -51,13 +51,13 @@ test('插件是函数，返回完整钩子集合', async () => {
   expect(hooks.auth.maxConcurrency).toBe(2)
 })
 
-test('config 钩子声明供应商与 5 个模型，且不覆盖已有配置', async () => {
+test('config 钩子声明供应商与 9 个模型，且不覆盖已有配置', async () => {
   const hooks = await TeleAgentLoginPlugin({})
   const cfg = {}
   await hooks.config(cfg)
   expect(cfg.provider[PROVIDER].api).toBe(TELEAI_BASE_URL)
   expect(cfg.provider[PROVIDER].npm).toBe('@ai-sdk/openai-compatible')
-  expect(Object.keys(cfg.provider[PROVIDER].models)).toHaveLength(5)
+  expect(Object.keys(cfg.provider[PROVIDER].models)).toHaveLength(9)
 
   const existing = { provider: { [PROVIDER]: { name: '自定义', api: 'https://custom.test' } } }
   await hooks.config(existing)
@@ -193,7 +193,7 @@ test('loader：正常请求带上签名头且思考档位被削', async () => {
 test('provider.models 给回 rate 字段', async () => {
   const hooks = await TeleAgentLoginPlugin({})
   const models = await hooks.provider.models({ models: { 'chat-pro': { id: 'chat-pro' }, x: { id: 'x' } } })
-  expect(models['chat-pro'].rate).toBe('x0.6')
+  expect(models['chat-pro'].rate).toBe('x0.3')
   expect(models.x.rate).toBeUndefined()
 })
 

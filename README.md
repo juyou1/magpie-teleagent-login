@@ -2,10 +2,12 @@
 
 # magpie-teleagent-login
 
-**把 TeleAgent（天翼 AI 星辰超级智能体）的 5 个模型接进 magpie / OpenCode。**
+**把 TeleAgent（天翼 AI 星辰超级智能体）的 9 个模型接进 magpie / OpenCode。**
 插件自己完成登录，**不装桌面客户端**，**不申请 API Key**。
 
 `MIT` · `Node ≥ 20` · `macOS / Windows / Linux`
+
+**独立维护分支** · fork 自 [goodtome/magpie-teleagent-login](https://github.com/goodtome/magpie-teleagent-login)
 
 </div>
 
@@ -28,19 +30,49 @@
 - 不是「手机号 + 短信 → 直接换 token」的纯 API 方案。上游没有这样的公开端点（详见 [docs/PROTOCOL.md](docs/PROTOCOL.md)）。
 - 不伪装成官方客户端：`messages[0]`、工具集合、TLS 指纹、请求节奏都和桌面端不同。
 
+## 本分支相对上游的改动
+
+本仓库 fork 自 [goodtome/magpie-teleagent-login](https://github.com/goodtome/magpie-teleagent-login)（提交 `e5c137e`），之后独立维护：
+
+- **新增 4 个「尝鲜」模型**：`deepseek-v4.1-flash-1214-53zmyk`、`kimi-k3.1-pro-a`、`qwen4-max`、`xing4.1-preview`。
+  上游有动态模型目录接口（`GET /superCowork/sapi/api/v1/model-options`），上游插件硬编码的 5 个 `chat-*` 只覆盖了其中一部分；
+  这四个 id 已通过实际调用验证各自路由（各自报出 DeepSeek / Kimi / 通义千问 / 星辰身份）。
+- **积分配率校正**：`chat-pro` x0.6 → **x0.3**，`chat-flash` x0.2 → **x0.1**（按目录的 `points_multiplier`）。
+- **聊天 token 选取修正**：不再优先 `sso` 类型的 claim，改为按名称优先级选 `operationToken`
+  （上游聊天网关现在认 `operationToken` 而不是 SSO token）。
+- 其余（登录、两步 HMAC 签名、token 续期、门户积分、每日签到）与上游一致；
+  签到用的 `auth.checkin` 钩子可被 magpie 的自动签到调度（设置 → 用量 → 插件 tab → TeleAgent → 每日签到）。
+
 ## 模型
 
 | modelID | 显示名 | 上下文 | 输出上限 | 图片 | 积分倍率 |
 |---|---|---|---|---|---|
-| `teleagent/chat-pro` | 智能 · x0.6 | 400K | 65536 | ✅ | x0.6 |
+| `teleagent/chat-pro` | 智能 · x0.3 | 400K | 65536 | ✅ | x0.3 |
 | `teleagent/chat-flagship` | 旗舰 · x1.0 | 400K | 65536 | ❌ | x1.0 |
-| `teleagent/chat-flash` | 极速 · x0.2 | 400K | 65536 | ✅ | x0.2 |
+| `teleagent/chat-flash` | 极速 · x0.1 | 400K | 65536 | ✅ | x0.1 |
 | `teleagent/chat-lite` | 轻量 · x0.5 | 100K | 16384 | ❌ | x0.5 |
 | `teleagent/chat-nano` | 轻速 · x0.1 | 100K | 16384 | ❌ | x0.1 |
+| `teleagent/deepseek-v4.1-flash-1214-53zmyk` | DeepSeek V4.1 Flash · x0.4 | 1M | 65536 | ✅ | x0.4 |
+| `teleagent/kimi-k3.1-pro-a` | Kimi K3.1 Pro · x2.3 | 1M | 65536 | ✅ | x2.3 |
+| `teleagent/qwen4-max` | Qwen4-Max · x1.7 | 1M | 65536 | ✅ | x1.7 |
+| `teleagent/xing4.1-preview` | Xing4.1-Preview · 免费 | 1.024M | 128000 | ❌ | 免费 |
 
-倍率是**积分消耗倍率**，不是折扣。图片能力是实测结论，不是上游目录的声明：
+倍率是**积分消耗倍率**，不是折扣。`chat-*` 五个的图片能力是实测结论，不是上游目录的声明：
 `chat-nano` 直接报 `is not a multimodal model`，`chat-flagship` 报 `1210`，`chat-lite` 给 200 但答非所问。
 要发图请用 `chat-pro` / `chat-flash`。
+
+后 4 个「尝鲜」模型来自上游动态目录 `GET /superCowork/sapi/api/v1/model-options?language=zh-CN`，
+上下文 / 输出上限 / 倍率 / 图片按目录的 `context_limit`、`points_multiplier`、`capabilities` 填写；
+它们的路由已实测：每个 id 各自报出 DeepSeek / Kimi / 通义千问 / 星辰身份。
+上游目录会变（版本号在响应的 `version` 字段），新增模型时按 [docs/PROTOCOL.md](docs/PROTOCOL.md) 第八节自己拉一次。
+本仓库带了一个只读脚本：装好并登录后，
+
+```bash
+TELEAGENT_API_KEY=<网关 apiKey> node scripts/list-models.mjs          # 好看的表格
+TELEAGENT_API_KEY=<网关 apiKey> node scripts/list-models.mjs --json   # 原始目录 JSON
+```
+
+它不消耗积分、不触发聊天。
 
 思考档位：上游只认 `low` / `high` / `max`，并且**拒绝任何「关闭思考」的写法**。插件会在转发前削档
 （`minimal→low`，`medium`/`xhigh→high`，`off`/`none`/`thinking` 之类直接删字段），不改其它字段。
@@ -52,7 +84,7 @@
 
 ```bash
 # 从 GitHub
-magpie plugin add github:goodtome/magpie-teleagent-login
+magpie plugin add github:silverwolf-lv9999/magpie-teleagent-login
 
 # 从本地目录（开发调试）
 magpie plugin add /path/to/magpie-teleagent-login
@@ -211,10 +243,10 @@ magpie provider test teleagent  # 3. 链路通不通（一次真实请求，花�
 | `40109` 账号封禁 | 模型通道被封（积分仍可读） | 停手 |
 | `402` / `4029` | 积分不足 | 签到领积分，或换低倍率模型 |
 | `429` / `4290` | 限流 | 等一会儿；持续出现就别循环发 |
-| `1210` | 给不支持的模型发了图片 | 换 `chat-pro` / `chat-flash` |
+| `1210` | 给不支持的模型发了图片 | 换支持图片的模型（见上面的模型表） |
 | `413` | 请求体过大 | 减工具 / 附件，不是账号问题 |
 | `400`「不支持关闭思考」 | 宿主写了 `reasoning_effort: off` 之类 | 0.1.0 起插件自动削档，升级即可 |
-| `404`「没有模型 X」 | agent 传了目录外的 id | 只有 5 个合法 id，插件本地拦下 |
+| `404`「没有模型 X」 | agent 传了目录外的 id | 只有 9 个合法 id（见上面的模型表），插件本地拦下 |
 | 积分「不可用」但模型正常 | 没有门户 cookie | 用「浏览器登录」重登一次 |
 | 「未找到 Chrome/Edge/Brave」 | 本机没有 Chromium 系浏览器 | 设 `TELEAGENT_CHROME_PATH` 或改手动 token |
 | 「浏览器登录超时」 | 5 分钟内没检测到登录 cookie | 重试，确认最终停在 `agent.teleai.com.cn` |
@@ -286,7 +318,7 @@ threshold = min(contextWindow * 0.8, contextWindow - 本次请求 maxTokens - he
 - **登录必须过一次浏览器**：不存在纯 API 的手机号 + 短信换 JWT 的公开端点
 - 网关 apiKey 要自己填一次（桌面端内置常量）
 - 设备指纹是派生的，与官方客户端真实设备标识不同，风控可能更敏感
-- 只有 `chat-pro` / `chat-flash` 支持图片
+- 图片支持：`chat-pro` / `chat-flash` 是实测；`deepseek-v4.1-flash-1214-53zmyk` / `kimi-k3.1-pro-a` / `qwen4-max` 按目录声明支持（未逐个实测）
 - 积分依赖门户 cookie；手动 token 方式可能没有
 
 ## 开发
@@ -303,8 +335,9 @@ portal → 单测（注入 `fetchImpl`）；入口 hooks → `magpie plugin --js
 
 ## 致谢
 
-签名算法与模型目录来自 [opencode-teleagent-auth](https://github.com/anbulang/opencode-teleagent-auth)
-（MIT, anbulang）对上游协议的逆向工作。本插件把「凭据来源」从读桌面端磁盘换成了插件自己登录。
+- 上游维护者 [goodtome](https://github.com/goodtome/magpie-teleagent-login)：本仓库 fork 自其 0.2.1 版本（提交 `e5c137e`）。
+- 签名算法与模型目录来自 [opencode-teleagent-auth](https://github.com/anbulang/opencode-teleagent-auth)
+  （MIT, anbulang）对上游协议的逆向工作。本插件把「凭据来源」从读桌面端磁盘换成了插件自己登录。
 
 非官方项目，与 TeleAgent / 天翼无关。
 
