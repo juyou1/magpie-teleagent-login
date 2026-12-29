@@ -65,18 +65,76 @@ test('config 钩子声明供应商与 9 个模型，且不覆盖已有配置', a
   expect(existing.provider[PROVIDER].api).toBe('https://custom.test')
 })
 
-test('登录方式：浏览器免输入、手动 token 一个输入框、补门户 cookie 一个输入框', async () => {
+test('登录方式：外部浏览器（oauth+code）、手动 token 一个输入框、补门户 cookie 一个输入框', async () => {
   const hooks = await TeleAgentLoginPlugin({})
   const methods = hooks.auth.methods
   expect(methods).toHaveLength(3)
   const browser = methods.find((m) => m.label.includes('浏览器'))
   const manual = methods.find((m) => m.label.includes('手动'))
   const portal = methods.find((m) => m.label.includes('门户'))
+  expect(browser.type).toBe('oauth')
   expect(browser.keyless).toBe(true)
-  expect(browser.prompts).toEqual([])
+  expect(browser.prompts).toBeUndefined()
+  // authorize() 立即返回外部登录 URL，不阻塞、不 spawn 浏览器
+  const flow = await browser.authorize()
+  expect(flow.url).toContain('agent.teleai.com.cn/meter/teleagent-login')
+  expect(flow.method).toBe('code')
+  expect(flow.opened).toBeUndefined()
+  expect(typeof flow.callback).toBe('function')
+  expect(typeof flow.instructions).toBe('string')
+  expect(flow.instructions).toContain('operationToken')
   expect(manual.keyless).toBe(false)
   expect(manual.prompts[0].key).toBe('token')
   expect(portal.prompts[0].key).toBe('cookie')
+})
+
+test('外部浏览器登录：粘贴 Cookie 串经 callback 写入凭据并返回 magpie 认的 success', async () => {
+  const hooks = await TeleAgentLoginPlugin({})
+  const browser = hooks.auth.methods.find((m) => m.label.includes('浏览器'))
+  const flow = await browser.authorize()
+  const raw = [
+    'acw_tc=waf-token',
+    `operationToken=Em9xR4:${mkTok({ exp: Math.floor(Date.now() / 1000) + 30 * 86400 })}`,
+    `operToken=${mkTok({ tokenType: 'uc_auth_token_ty', exp: Math.floor(Date.now() / 1000) + 30 * 86400 })}`,
+    'consoleDataKey=U2FsdGVkX1+abc',
+  ].join('; ')
+  const r = await flow.callback(raw)
+  expect(r.type).toBe('success')
+  // oauth 账号：宿主靠 refresh 字段才存成 oauth，靠 metadata.scope 找回插件 key
+  expect(r.refresh).toBe('')
+  expect(r.access).toBe('acc-1')
+  expect(r.accountId).toBe('acc-1')
+  expect(r.metadata.scope).toBe('acc-1')
+  expect(r.metadata.expiresAt).toBeGreaterThan(Date.now())
+  const store = JSON.parse(fs.readFileSync(storeFile(), 'utf8'))
+  expect(store.current).toBe('acc-1')
+  const acc = store.accounts['acc-1']
+  expect(acc.portal.operationToken).toBe(store.accounts['acc-1'].portal.operationToken)
+  expect(acc.portal.operToken).toBeTruthy()
+  expect(acc.portal.jar.acw_tc).toBe('waf-token')
+  expect(acc.portal.jar.consoleDataKey).toBeTruthy()
+})
+
+test('外部浏览器登录：粘贴的 operationToken 值裸串也能识别；空串/无 token 给出可操作失败', async () => {
+  const hooks = await TeleAgentLoginPlugin({})
+  const browser = hooks.auth.methods.find((m) => m.label.includes('浏览器'))
+  const flow = await browser.authorize()
+  const bad = await flow.callback('')
+  expect(bad.type).toBe('failed')
+  expect(bad.error).toContain('Cookie')
+  const bad2 = await flow.callback('foo=bar; baz=1')
+  expect(bad2.type).toBe('failed')
+  expect(bad2.error).toContain('operationToken')
+  const a = `Em9xR4:${mkTok()}`
+  const ok = await flow.callback(a)
+  expect(ok.type).toBe('success')
+  expect(JSON.parse(fs.readFileSync(storeFile(), 'utf8')).accounts['acc-1'].portal.operationToken).toBe(a)
+})
+
+test('keyOf 兼容 oauth 账号形状（metadata.scope），也兼容旧的 api key 形状', () => {
+  expect(_internal.keyOf({ key: 'acc-1' })).toBe('acc-1')
+  expect(_internal.keyOf({ type: 'oauth', access: 'x', metadata: { scope: 'acc-1' } })).toBe('acc-1')
+  expect(_internal.keyOf({ type: 'oauth', access: 'x' })).toBe('')
 })
 
 test('补门户 cookie：只覆盖 portal 字段，关键字段与 key 不变', async () => {
@@ -243,7 +301,11 @@ test('auth.refresh：成功时落盘新 token 并返回 success', async () => {
   try {
     const r = await hooks.auth.refresh(async () => ({ key: 'acc-1' }))
     expect(r.type).toBe('success')
-    expect(r.key).toBe('acc-1')
+    // refresh 走「合并」语义：续期字段 + metadata.scope 都要给全
+    expect(r.access).toBe('acc-1')
+    expect(r.refresh).toBe('')
+    expect(r.metadata.scope).toBe('acc-1')
+    expect(r.expires).toBeGreaterThan(Date.now() + 59 * 86400 * 1000)
   } finally {
     globalThis.fetch = oldFetch
   }

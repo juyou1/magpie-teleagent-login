@@ -36,7 +36,9 @@ import { createGuard } from './lib/guard.mjs'
 import { resolveApiKey } from './lib/apikey.mjs'
 import {
   startBrowserLogin, loginWithManualToken, deriveDeviceIdentity, refreshAccessToken,
+  EXTERNAL_LOGIN_INSTRUCTIONS, LOGIN_URL,
 } from './lib/login.mjs'
+import { credentialsFromPaste, credentialsFromJar } from './lib/cookie.mjs'
 import {
   readPortalAuth, fetchPoints, fetchDailyStatus, claimDaily, fetchUserCenter,
 } from './lib/portal.mjs'
@@ -45,11 +47,24 @@ export const PROVIDER = 'teleagent'
 
 /** 账号在 magpie 里的 key。 */
 function keyForAccount(accountKey) { return accountKey }
+/**
+ * 从 send 给 auth.loader 的账号对象里找回插件凭据库的 key。
+ *
+ * 两条登录路径给 magpie 的账号形状不同：
+ *   - `api` 方式（手动 token / 补门户）：magpie 存 `{ type:"api", key, metadata:{scope} }`，
+ *     传给插件的是 `{ key, metadata }`，所以原来直接读 `auth.key`；
+ *   - `oauth` 方式（外部浏览器 + Cookie）：magpie 存
+ *     `{ type:"oauth", access, refresh, expires, metadata:{scope}, ... }`，**没有 `key`**，
+ *     传给插件的是 `{ type:"oauth", access, metadata:{ scope } }`。scope 是我们
+ *     successOf 里写进 metadata.scope 的插件 key（账号 id），必须从这里取。
+ */
 function keyOf(auth) {
-  return typeof auth?.key === 'string' ? auth.key : ''
+  if (typeof auth?.key === 'string' && auth.key) return auth.key
+  if (typeof auth?.metadata?.scope === 'string' && auth.metadata.scope) return auth.metadata.scope
+  return ''
 }
 
-/** magpie 的 success 返回形状（两条登录路径共用）。 */
+/** magpie 的 success 返回形状（api 方式：手动 token / 补门户，宿主存成 api 账号）。 */
 function successOf(saved) {
   return {
     type: 'success',
@@ -57,6 +72,29 @@ function successOf(saved) {
     accountId: String(saved.account.accountId ?? saved.key),
     metadata: {
       // magpie 依次用 accountId / metadata.email / email 给账号命名
+      email: saved.account.accountName ?? undefined,
+      accountName: saved.account.accountName ?? null,
+      scope: saved.key,
+      expiresAt: saved.account.expiresAt ?? null,
+    },
+  }
+}
+
+/**
+ * OAuth 方式的 success 形状（外部浏览器登录用）。
+ * `refresh` 为空串是有意的：magpie 看到 `refresh` 字段才会把账号按 oauth 存，
+ * 保存时拆掉顶层 `type/provider`、保留其余字段 —— 我们靠 metadata.scope 找回插件 key。
+ */
+function successOfOAuth(saved) {
+  return {
+    type: 'success',
+    key: keyForAccount(saved.key),
+    access: saved.key,
+    refresh: '',
+    expires: saved.account.expiresAt ?? 0,
+    accountId: String(saved.account.accountId ?? saved.key),
+    uid: String(saved.account.accountId ?? saved.key),
+    metadata: {
       email: saved.account.accountName ?? undefined,
       accountName: saved.account.accountName ?? null,
       scope: saved.key,
@@ -126,19 +164,51 @@ export default async function TeleAgentLoginPlugin(input = {}) {
       maxConcurrency: 2,
       methods: [
         {
-          type: 'api',
+          type: 'oauth',
           id: 'browser',
           keyless: true,
-          label: '浏览器登录（自动获取，推荐）',
-          placeholder: '弹出浏览器登录天翼账号，自动回取',
-          get prompts() { return [] },
-          /** 内置浏览器登录：无需装桌面端，也无需手动复制。 */
-          async authorize() {
-            const result = await startBrowserLogin({ log: (m) => log('info', m) })
-            if (!result.ok) return { type: 'failed', error: result.error }
-            // operationToken 同时是门户 cookie，一并保存 → 积分/签到开箱可用
-            const saved = saveAccount({ token: result.token, portal: result.portal })
-            return successOf(saved)
+          label: '外部浏览器登录（容器可用，推荐）',
+          /**
+           * 容器里起不了 Chromium：这里不 spawn 浏览器，而是把登录 URL 交给宿主
+           * （magpie CLI / 桌面端 / Web UI）。宿主在它所在的环境打开页面（终端里
+           * 就是用户自己电脑的浏览器），用户登录完成后把复制到的 Cookie 粘回来。
+           *
+           * 必须在 OAuth 形态下返回 `{ url, method:"code", callback }`：
+           *   - authorize() 立即返回，不阻塞（避免宿主的双向等待）；
+           *   - 宿主展示 url / instructions；用户按回车后把粘贴内容作为第一个参数
+           *     传进 callback(code)。
+           * 注意：这里不能再用 `type:'api'` —— 那条路要求 authorize(inputs) 一口气
+           * 完成，拿不到「浏览器在客户端、结果回传到终端」的交互。
+           */
+          authorize() {
+            return {
+              url: LOGIN_URL,
+              instructions: EXTERNAL_LOGIN_INSTRUCTIONS,
+              method: 'code',
+              async callback(pasted) {
+                const raw = typeof pasted === 'string' ? pasted : String(pasted?.code ?? '')
+                const parsed = credentialsFromPaste(raw)
+                if (!parsed.ok) return { type: 'failed', error: parsed.error }
+                const cred = parsed.cred
+                // operationToken 同时是门户 cookie，一并保存 → 积分/签到开箱可用
+                let saved
+                try {
+                  saved = saveAccount({
+                    token: cred.token,
+                    portal: {
+                      operationToken: cred.operationToken,
+                      operToken: cred.operToken,
+                      userId: cred.userId,
+                      jar: cred.jar,
+                    },
+                  })
+                } catch (error) {
+                  return { type: 'failed', error: String(error?.message ?? error) }
+                }
+                // OAuth 登录方式：返回带 access/refresh/expires 的 success，magpie 才会按 oauth 存
+                return successOfOAuth(saved)
+              },
+            }
           },
         },
         {
@@ -347,7 +417,22 @@ export default async function TeleAgentLoginPlugin(input = {}) {
           throw error
         }
         const saved = saveAccount({ token: r.token })
-        return successOf(saved)
+        // magpie 的 refresh 返回是「合并」到旧账号：返回与 successOf 同形的字段
+        // （type/access/refresh/expires/metadata/accountId），宿主合并时只用 type 之外的字段。
+        return {
+          type: 'success',
+          access: saved.key,
+          refresh: '',
+          expires: saved.account.expiresAt ?? 0,
+          accountId: String(saved.account.accountId ?? saved.key),
+          uid: String(saved.account.accountId ?? saved.key),
+          metadata: {
+            email: saved.account.accountName ?? undefined,
+            accountName: saved.account.accountName ?? null,
+            scope: saved.key,
+            expiresAt: saved.account.expiresAt ?? null,
+          },
+        }
       },
     },
 

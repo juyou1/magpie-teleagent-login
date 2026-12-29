@@ -18,7 +18,7 @@
 一个 magpie（OpenCode v1 provider）插件。装上之后，`teleagent/*` 这组模型直接出现在模型列表里，
 登录、签名、限速、续期、积分签到都在插件内部完成。
 
-- **登录**：拉起一个临时 profile 的浏览器完成天翼账号登录，自动取回 token；也可以用「手动粘贴 token」零依赖兜底。
+- **登录**：把天翼账号登录 URL 交给客户端浏览器打开（容器 / 远程 magpie 也能用），登录后把浏览器里的 Cookie 粘回终端即可；也可以用「手动粘贴 token」零依赖兜底。
 - **签名**：上游聊天网关要求两步 HMAC-SHA256 签名（`X-Superagent-Signature`），插件按协议现签。
 - **设备身份**：`deviceId` / `installId` 由账号 id 确定性派生，同账号每次登录保持一致。
 - **积分**：门户的余额、到期时间、套餐名直接显示在 magpie 里；每日签到可选开启。
@@ -40,7 +40,13 @@
 - **积分配率校正**：`chat-pro` x0.6 → **x0.3**，`chat-flash` x0.2 → **x0.1**（按目录的 `points_multiplier`）。
 - **聊天 token 选取修正**：不再优先 `sso` 类型的 claim，改为按名称优先级选 `operationToken`
   （上游聊天网关现在认 `operationToken` 而不是 SSO token）。
-- 其余（登录、两步 HMAC 签名、token 续期、门户积分、每日签到）与上游一致；
+- **登录方式改为「外部浏览器 + Cookie 回传」**（本分支新增）：`authorize()` 以 OAuth `method:"code"`
+  把登录 URL 交给宿主展示 / 打开，用户在客户端浏览器登录后复制 Cookie 粘回终端；
+  不再依赖本机 Chromium / CDP，magpie 跑在容器里也能登录。Cookie 串（整行 / 单值 / JSON）解析在
+  `lib/cookie.mjs`，同时得出聊天 token 与门户 jar。旧的内置浏览器实现仍保留为库函数。
+- **凭据存储兼容 oauth 账号**：`keyOf` 同时认旧的 `auth.key` 和 oauth 的 `metadata.scope`；
+  数据目录不可写时回退到 XDG 配置目录 / 当前目录。
+- 其余（两步 HMAC 签名、token 续期、门户积分、每日签到）与上游一致；
   签到用的 `auth.checkin` 钩子可被 magpie 的自动签到调度（设置 → 用量 → 插件 tab → TeleAgent → 每日签到）。
 
 ## 模型
@@ -111,19 +117,29 @@ magpie plugin login teleagent
 
 会给出三个选项，任选其一即可，都不需要桌面客户端。
 
-### 1. 浏览器登录（推荐）
+### 1. 外部浏览器登录（推荐；容器 / 远程 magpie 也能用）
 
-插件起一个**临时 profile** 的 Chrome / Edge / Brave（用完即删，不碰你日常浏览器配置），
-打开天翼账号登录页，在里面扫码 / 密码 / 短信都行；登录完成后通过 CDP 每秒读一次 cookie，
-拿到 `operationToken` 就自动关掉浏览器。
+插件**不自己启动浏览器**，而是把天翼账号登录地址交给宿主（magpie CLI / 桌面端 / Web UI）
+展示或在客户端打开：
 
-`operationToken` 同时是门户（积分 / 签到）的 cookie，所以**积分开箱可用**。
+1. 执行 `magpie plugin login teleagent` → 选 1。终端会打印登录 URL（以及操作说明）。
+2. 在**你自己的浏览器**打开该 URL，用天翼账号登录（扫码 / 密码 / 短信均可），直到进入 TeleAgent 页面。
+3. F12 → Application → Cookies → 选 `agent.teleai.com.cn`，复制 `operationToken` 的值
+   （也可以整行复制 Cookie：`name=value; name2=value2`，或 Cookie 扩展导出的 JSON）。
+4. 回到终端，在 `Code:` 提示后粘贴并回车。
 
-找不到浏览器时指定路径：
+插件解析这段 Cookie，同时得到聊天 token 和门户 jar，所以**积分 / 签到开箱可用**。
+不依赖本机 Chromium，也不需要 CDP / 图形界面，因此 magpie 跑在容器里也能登录。
 
-```bash
-export TELEAGENT_CHROME_PATH=/path/to/chrome
-```
+> Cookie 就是你的会话凭据，只保存在插件数据目录（`accounts.json`），只发给
+> `agent.teleai.com.cn`。不要贴到聊天记录或别处。
+
+**旧版内置浏览器**（自起临时 profile 的 Chromium + CDP，仅限本机有图形界面时）仍保留在
+`lib/login.mjs` 的 `startBrowserLogin()` 里，但不再作为登录菜单项提供。
+
+如果插件数据目录 `~/.local/share/magpie-teleagent-login` 不可写（容器 / 受限环境），
+会自动回退到 `<XDG_CONFIG_HOME>/magpie/teleagent-login`，再回退到当前目录的
+`.magpie-teleagent-login`。
 
 ### 2. 手动粘贴 token（零依赖兜底）
 
@@ -238,7 +254,7 @@ magpie provider test teleagent  # 3. 链路通不通（一次真实请求，花�
 |---|---|---|
 | 任意模型都 `40105` | 网关 apiKey 没配 | 见上文「网关 apiKey」 |
 | 任意模型都 `40104` | 签名无效（协议变了 / pathname 少前缀） | 更新插件，别反复换参数重试 |
-| `40108 invalid token` | 存的不是 SSO token（多半是门户 token） | 重新登录，选「浏览器登录」 |
+| `40108 invalid token` | 存的不是 SSO token（多半是门户 token） | 重新登录，选「外部浏览器登录」 |
 | `40108` 且登录很久了 | token 到期 | 插件会走 refresh；失败就重登 |
 | `40109` 账号封禁 | 模型通道被封（积分仍可读） | 停手 |
 | `402` / `4029` | 积分不足 | 签到领积分，或换低倍率模型 |
@@ -247,9 +263,9 @@ magpie provider test teleagent  # 3. 链路通不通（一次真实请求，花�
 | `413` | 请求体过大 | 减工具 / 附件，不是账号问题 |
 | `400`「不支持关闭思考」 | 宿主写了 `reasoning_effort: off` 之类 | 0.1.0 起插件自动削档，升级即可 |
 | `404`「没有模型 X」 | agent 传了目录外的 id | 只有 9 个合法 id（见上面的模型表），插件本地拦下 |
-| 积分「不可用」但模型正常 | 没有门户 cookie | 用「浏览器登录」重登一次 |
-| 「未找到 Chrome/Edge/Brave」 | 本机没有 Chromium 系浏览器 | 设 `TELEAGENT_CHROME_PATH` 或改手动 token |
-| 「浏览器登录超时」 | 5 分钟内没检测到登录 cookie | 重试，确认最终停在 `agent.teleai.com.cn` |
+| 积分「不可用」但模型正常 | 没有门户 cookie | 用「外部浏览器登录」重登一次 |
+| 「未找到 Chrome/Edge/Brave」 | 本机没有 Chromium 系浏览器（旧内置浏览器路径） | 改用「外部浏览器登录」或手动 token |
+| 粘贴 Cookie 提示没有 operationToken | 复制的是别的域 / 只复制了片段 | 确认选的是 `agent.teleai.com.cn`，复制 `operationToken` 的值或整行 Cookie |
 
 `40104` = 签名不对（token 是好的）；`40108` = 身份不对（token 坏了）。处置完全不同。
 

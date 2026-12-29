@@ -44,28 +44,32 @@ github:silverwolf-lv9999/magpie-teleagent-login (magpie-teleagent-login 0.3.0)  
 magpie plugin login teleagent
 ```
 
-出现三个选项时，**选 1（浏览器登录）**：
+出现三个选项时，**选 1（外部浏览器登录）**：
 
 ```
-1) 浏览器登录（自动获取，推荐）
+1) 外部浏览器登录（容器可用，推荐）
 2) 手动粘贴 token（零依赖兜底）
 3) 补门户 cookie（只修积分/签到，不动聊天凭据）
 ```
 
-选 1 之后会自动打开浏览器：
+选 1 之后，终端会打印登录地址和说明（不会再自己弹浏览器，所以容器 / 远程 magpie 也能用）：
 
-1. 输入手机号 → 获取验证码 → 登录
-2. 看到授权/同意页面就点同意
-3. 浏览器提示「可以关闭此页面了」，回到终端
+1. 在**你自己电脑上的浏览器**打开终端里打印的 URL
+2. 输入手机号 → 获取验证码 → 登录（扫码 / 密码也行）
+3. 看到授权/同意页面就点同意，直到进入 TeleAgent 页面
+4. 在那个页面按 F12 → Application → Cookies → 选 `agent.teleai.com.cn`，
+   复制 `operationToken` 的值（或整行 Cookie）
+5. 回到终端，在 `Code:` 后粘贴并按回车
 
 终端出现这行就成功了：
 
 ```
-signed in as user_xxxxxxxx
+✓ signed in to TeleAgent · its models are teleagent/<model>
 ```
 
 > 选 1 一次就同时拿到聊天凭据和门户凭据（积分/签到都能用）。
-> 只有浏览器实在打不开时才用选 2 手动粘贴 token，那种情况下积分功能可能不可用。
+> 只有实在拿不到 Cookie 时才用选 2 手动粘贴 token，那种情况下积分功能可能不可用。
+> 之前选 1 由插件自启浏览器的行为已移除（容器里起不了 Chromium）。
 
 ---
 

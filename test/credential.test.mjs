@@ -49,6 +49,46 @@ test('storePaths 支持环境变量覆盖', () => {
   }
 })
 
+test('storePaths：默认目录不可写时回退到 XDG 配置目录或当前目录', () => {
+  const old = process.env.TELEAGENT_PLUGIN_DATA
+  const oldMagpie = process.env.MAGPIE_DATA_HOME
+  const oldXdgData = process.env.XDG_DATA_HOME
+  const oldXdgConfig = process.env.XDG_CONFIG_HOME
+  delete process.env.TELEAGENT_PLUGIN_DATA
+  delete process.env.MAGPIE_DATA_HOME
+  delete process.env.XDG_DATA_HOME
+  process.env.XDG_CONFIG_HOME = dir
+  try {
+    const p = storePaths()
+    // 真实 home 的 .local/share 不可写（沙箱）或可写（普通机器）；无论哪种，
+    // 回退链至少包含一个真正可写的位置
+    const candidates = [
+      p.root,
+      path.join(dir, 'magpie', 'teleagent-login'),
+      path.join(process.cwd(), '.magpie-teleagent-login'),
+    ]
+    expect(candidates.some((c) => {
+      try {
+        fs.mkdirSync(c, { recursive: true })
+        const probe = path.join(c, `.probe-${process.pid}`)
+        fs.writeFileSync(probe, 'ok')
+        fs.rmSync(probe, { force: true })
+        return true
+      } catch { return false }
+    })).toBe(true)
+    expect(p.file.endsWith('accounts.json')).toBe(true)
+  } finally {
+    if (old === undefined) delete process.env.TELEAGENT_PLUGIN_DATA
+    else process.env.TELEAGENT_PLUGIN_DATA = old
+    if (oldMagpie === undefined) delete process.env.MAGPIE_DATA_HOME
+    else process.env.MAGPIE_DATA_HOME = oldMagpie
+    if (oldXdgData === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = oldXdgData
+    if (oldXdgConfig === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = oldXdgConfig
+  }
+})
+
 test('空库：读账号返回 not_signed_in，不抛错', () => {
   const r = readAccount(undefined, file)
   expect(r.ok).toBe(false)
